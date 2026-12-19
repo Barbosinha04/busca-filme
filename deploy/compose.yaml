@@ -1,0 +1,84 @@
+name: busca-filme
+
+services:
+  caddy: # HTTPS automatico (Let's Encrypt). Unico servico exposto na internet.
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN:?}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [web]
+    depends_on: [app]
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    logging: &log
+      options: { max-size: "10m", max-file: "5" }
+
+  app:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+psycopg://busca:${APP_DB_PASSWORD:?}@db:5432/busca_filme
+      JWT_SECRET: ${JWT_SECRET:?}
+      TMDB_API_KEY: ${TMDB_API_KEY:-}
+      FRONTEND_ORIGIN: https://${DOMAIN}
+      COOKIE_SECURE: "true"
+      DOCS_ENABLED: "false"
+      API_RATE_PER_MINUTE: "240"
+    volumes:
+      - media:/app/backend/media
+      - models:/models
+    networks: [web, dados]
+    depends_on:
+      db: { condition: service_healthy }
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 3g
+    pids_limit: 300
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+    logging: *log
+
+  db: # sem porta publicada e em rede sem internet
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${DB_ADMIN_PASSWORD:?}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?}
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./db-init.sh:/docker-entrypoint-initdb.d/10-app.sh:ro
+    networks: [dados]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      # via TCP: so fica pronto depois que a inicializacao terminou
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "busca", "-d", "busca_filme"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    logging: *log
+
+networks:
+  web:
+  dados:
+    internal: true
+
+volumes:
+  caddy_data:
+  caddy_config:
+  media:
+  models:
+  pgdata:

@@ -1,0 +1,17 @@
+# segredos
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+__pycache__/
+
+# gerados
+node_modules/
+dist/
+backend/media/
+deploy/pacote/
+
+# dataset (baixe do Kaggle, veja o README)
+data/*.csv
