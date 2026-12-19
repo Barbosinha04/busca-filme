@@ -121,6 +121,8 @@ deploy/                 Docker Compose, HTTPS com Caddy, backup e guia
 
 ## 🌐 Publicar na web
 
+**No ar:** https://busca-filme-ten.vercel.app (Vercel + Neon, de graça). Guia em [`deploy/vercel/README.md`](deploy/vercel/README.md).
+
 A pasta `deploy/` traz a configuração para um VPS com Docker, HTTPS automático, firewall e backup diário. O passo a passo está em [`deploy/DEPLOY.md`](deploy/DEPLOY.md).
 
 ## Créditos

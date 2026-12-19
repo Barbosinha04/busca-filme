@@ -13,6 +13,7 @@ from ..models import Movie
 from ..schemas import Interpretation, MovieCard, MovieDetail, MoviePage, Stats
 from ..semantic import index as semantic_index
 from ..semantic import normalize, parse_intent
+from ..tmdb import image_url
 
 router = APIRouter(prefix="/api", tags=["filmes"])
 
@@ -20,6 +21,8 @@ router = APIRouter(prefix="/api", tags=["filmes"])
 def _media_url(kind: str, filename: str | None, m: Movie) -> str | None:
     if not filename:
         return None
+    if filename.startswith("/"):  # caminho no TMDB (modo serverless)
+        return image_url(kind, filename)
     v = int(m.updated_at.timestamp()) if m.updated_at else 0
     return f"/media/{kind}/{filename}?v={v}"
 

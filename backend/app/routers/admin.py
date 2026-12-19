@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Upl
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..config import POSTERS_DIR
+from ..config import POSTERS_DIR, settings
 from ..database import SessionLocal, get_db
 from ..models import AuditLog, Movie, User
 from ..schemas import AuditOut, MovieCreate, MovieDetail, MovieIn
@@ -23,6 +23,11 @@ router = APIRouter(prefix="/api/admin", tags=["admin"], dependencies=[Depends(re
 
 MAX_UPLOAD = 5 * 1024 * 1024
 MAGIC = {b"\xff\xd8\xff": "jpg", b"\x89PNG\r\n\x1a\n": "png", b"RIFF": "webp"}
+
+
+def _needs_server():
+    if settings.serverless:
+        raise HTTPException(501, "Indisponivel na hospedagem gratuita. Use o botao de sincronizar de cada filme.")
 
 
 def _get(db: Session, movie_id: int) -> Movie:
@@ -55,7 +60,7 @@ def create_movie(
     audit(db, admin, "create_movie", request, mid, title=m.title)
     db.commit()
     db.refresh(m)
-    semantic_index.schedule_refresh()
+    semantic_index.schedule_refresh(m.id)
     return to_detail(m)
 
 
@@ -79,7 +84,7 @@ def update_movie(
     db.commit()
     db.refresh(m)
     if changes:
-        semantic_index.schedule_refresh()
+        semantic_index.schedule_refresh(m.id)
     return to_detail(m)
 
 
@@ -104,7 +109,7 @@ def sync_one(movie_id: int, request: Request, admin: User = Depends(require_admi
     audit(db, admin, "sync_movie", request, movie_id, vote_average=res.data.get("vote_average"))
     db.commit()
     db.refresh(m)
-    semantic_index.schedule_refresh()  # sinopse em portugues melhora a busca
+    semantic_index.schedule_refresh(m.id)  # sinopse em portugues melhora a busca
     return to_detail(m)
 
 
@@ -116,6 +121,7 @@ async def upload_poster(
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
+    _needs_server()
     m = _get(db, movie_id)
     content = await file.read(MAX_UPLOAD + 1)
     if len(content) > MAX_UPLOAD:
@@ -170,8 +176,7 @@ def sync_all(
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    from ..config import settings
-
+    _needs_server()
     if not settings.tmdb_api_key.strip():
         raise HTTPException(503, "TMDB_API_KEY nao configurada no backend/.env")
     with _sync_lock:

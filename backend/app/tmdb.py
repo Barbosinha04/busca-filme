@@ -23,6 +23,10 @@ POSTER_SIZE = "w500"
 BACKDROP_SIZE = "w780"
 
 
+def image_url(kind: str, path: str) -> str:
+    return f"{IMG}/{POSTER_SIZE if kind == 'posters' else BACKDROP_SIZE}{path}"
+
+
 class TMDBNotConfigured(RuntimeError):
     pass
 
@@ -96,6 +100,11 @@ async def fetch_movie(
         "overview_pt": d.get("overview") or None,
         "popularity": d.get("popularity"),
     }
+
+    if settings.serverless:  # sem disco: guarda o caminho e o navegador busca a imagem no TMDB
+        data["poster_file"] = d.get("poster_path") or None
+        data["backdrop_file"] = d.get("backdrop_path") or None
+        return SyncResult(movie_id, True, data=data)
 
     if d.get("poster_path"):
         dest = POSTERS_DIR / f"{movie_id}.jpg"

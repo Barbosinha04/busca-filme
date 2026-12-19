@@ -145,6 +145,8 @@ login_limiter = RateLimiter(max_hits=10, window_seconds=300)
 
 
 def client_ip(request: Request) -> str:
+    if settings.serverless and (ip := request.headers.get("x-real-ip")):
+        return ip  # a Vercel sempre sobrescreve este cabecalho: o visitante nao consegue forjar
     return request.client.host if request.client else "unknown"
 
 

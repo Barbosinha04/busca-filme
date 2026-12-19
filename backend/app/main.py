@@ -1,22 +1,24 @@
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .config import MEDIA_DIR, PROJECT_DIR, settings
+from .config import MEDIA_DIR, settings
 from .database import Base, engine
 from .routers import admin, auth, movies
 from .security import RateLimiter, client_ip
 from .semantic import index as semantic_index
 
-FRONTEND_DIST = PROJECT_DIR / "frontend" / "dist"
+FRONTEND_DIST = Path(settings.frontend_dist)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    Base.metadata.create_all(engine)
+    if not settings.serverless:  # la as tabelas sao criadas antes, por deploy/vercel/enviar_banco.py
+        Base.metadata.create_all(engine)
     semantic_index.schedule_refresh()  # carrega/atualiza os vetores em segundo plano
     yield
 
@@ -63,7 +65,7 @@ async def security_middleware(request: Request, call_next):
     h["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
     if not request.url.path.startswith("/docs"):
         h["Content-Security-Policy"] = (
-            "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
+            "default-src 'self'; img-src 'self' data: blob: https://image.tmdb.org; style-src 'self' 'unsafe-inline'; "
             "font-src 'self' data:; script-src 'self'; connect-src 'self'; frame-ancestors 'none'"
         )
     if settings.cookie_secure:
@@ -77,7 +79,8 @@ app.include_router(movies.router)
 app.include_router(auth.router)
 app.include_router(admin.router)
 
-app.mount("/media", StaticFiles(directory=MEDIA_DIR), name="media")
+if not settings.serverless:
+    app.mount("/media", StaticFiles(directory=MEDIA_DIR), name="media")
 
 
 @app.get("/api/health")

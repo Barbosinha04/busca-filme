@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -34,11 +35,26 @@ class Settings(BaseSettings):
     # Fora da pasta do projeto: no Windows, caminhos longos quebram o carregamento do modelo
     semantic_cache_dir: str = str(Path.home() / ".cache" / "busca_filme" / "models")
 
+    # Hospedagem sem disco nem processo permanente (Vercel, veja deploy/vercel): imagens vem direto do
+    # TMDB, nada roda em segundo plano e os vetores iniciais vem de um arquivo
+    serverless: bool = False
+    semantic_model_dir: str = ""  # pasta com model_optimized.onnx e tokenizer.json (dispensa o fastembed)
+    semantic_base_file: str = ""  # .npz com os vetores calculados antes da publicacao
+    frontend_dist: str = str(PROJECT_DIR / "frontend" / "dist")
+
+    @field_validator("database_url")
+    @classmethod
+    def _driver(cls, v: str) -> str:
+        # provedores entregam "postgres://" ou "postgresql://"; o SQLAlchemy precisa do nome do driver
+        scheme, sep, rest = v.partition("://")
+        return f"postgresql+psycopg://{rest}" if sep and scheme in ("postgres", "postgresql") else v
+
 
 settings = Settings()
 
 if len(settings.jwt_secret) < 32:
     raise RuntimeError("JWT_SECRET precisa ter pelo menos 32 caracteres.")
 
-for d in (POSTERS_DIR, BACKDROPS_DIR):
-    d.mkdir(parents=True, exist_ok=True)
+if not settings.serverless:  # la o disco e somente leitura
+    for d in (POSTERS_DIR, BACKDROPS_DIR):
+        d.mkdir(parents=True, exist_ok=True)

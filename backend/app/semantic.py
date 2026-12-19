@@ -19,6 +19,7 @@ import threading
 import time
 import unicodedata
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import numpy as np
 from sqlalchemy import select
@@ -206,6 +207,32 @@ def _hash(text: str) -> str:
     return hashlib.sha1(f"{settings.semantic_model}|{text}".encode()).hexdigest()
 
 
+class OnnxModel:
+    """Mesma conta do fastembed (media dos tokens), so com onnxruntime + tokenizers: cabe no limite da Vercel."""
+
+    def __init__(self, folder: str):
+        import onnxruntime as ort
+        from tokenizers import Tokenizer
+
+        self.tok = Tokenizer.from_file(str(Path(folder) / "tokenizer.json"))
+        self.tok.enable_truncation(max_length=128)
+        self.tok.enable_padding(pad_id=self.tok.token_to_id("<pad>"), pad_token="<pad>")
+        self.session = ort.InferenceSession(
+            str(Path(folder) / "model_optimized.onnx"), providers=["CPUExecutionProvider"]
+        )
+        self.inputs = {i.name for i in self.session.get_inputs()}
+
+    def embed(self, texts: list[str], batch_size: int = 32):
+        for i in range(0, len(texts), batch_size):
+            enc = self.tok.encode_batch(texts[i : i + batch_size])
+            ids = np.array([e.ids for e in enc], dtype=np.int64)
+            mask = np.array([e.attention_mask for e in enc], dtype=np.int64)
+            feed = {"input_ids": ids, "attention_mask": mask, "token_type_ids": np.zeros_like(ids)}
+            out = self.session.run(None, {k: v for k, v in feed.items() if k in self.inputs})[0]
+            m = mask[..., None]
+            yield from (out * m).sum(axis=1) / np.maximum(m.sum(axis=1), 1)
+
+
 class SemanticIndex:
     def __init__(self):
         self._model = None
@@ -221,7 +248,9 @@ class SemanticIndex:
     # -------- modelo
     def model(self):
         with self._model_lock:
-            if self._model is None:
+            if self._model is None and settings.semantic_model_dir:
+                self._model = OnnxModel(settings.semantic_model_dir)
+            elif self._model is None:
                 from fastembed import TextEmbedding  # import pesado: so quando precisa
 
                 self.status["message"] = "Carregando modelo de linguagem (o primeiro uso baixa ~1 GB)..."
@@ -238,9 +267,17 @@ class SemanticIndex:
         return len(self.ids) > 0
 
     # -------- construcao / atualizacao
-    def schedule_refresh(self):
+    def schedule_refresh(self, movie_id: int | None = None):
         """Pede uma atualizacao em segundo plano (so recalcula filmes cujo texto mudou)."""
         if not settings.semantic_search:
+            return
+        if settings.serverless:  # nao ha segundo plano: recalcula so o filme editado, na hora
+            try:
+                self._refresh_serverless(movie_id)
+                self.status["error"] = None
+            except Exception as e:  # noqa: BLE001
+                log.exception("Falha ao carregar o indice semantico")
+                self.status.update(error=str(e), message="Erro ao montar o índice")
             return
         self._dirty.set()
         if not self._build_lock.locked():
@@ -306,6 +343,32 @@ class SemanticIndex:
             log.info("Indice semantico pronto: %d filmes", len(vectors))
         finally:
             db.close()
+
+    def _refresh_serverless(self, movie_id: int | None):
+        with self._build_lock, SessionLocal() as db:
+            if movie_id is not None and (m := db.get(Movie, movie_id)):
+                text = movie_text(m)
+                row = db.get(MovieEmbedding, movie_id)
+                if row is None or row.text_hash != _hash(text):
+                    if row is None:
+                        row = MovieEmbedding(movie_id=movie_id)
+                        db.add(row)
+                    row.model, row.text_hash = settings.semantic_model, _hash(text)
+                    row.vector = self.embed([text])[0].tobytes()
+                    db.commit()
+            # os vetores vem do arquivo publicado; do banco, so os que mudaram depois (economiza trafego)
+            base: dict[int, tuple[str, np.ndarray]] = {}
+            if settings.semantic_base_file:
+                with np.load(settings.semantic_base_file) as z:
+                    base = {int(i): (str(h), v) for i, h, v in zip(z["ids"], z["hashes"], z["vectors"])}
+            current = dict(db.execute(select(MovieEmbedding.movie_id, MovieEmbedding.text_hash)).all())
+            vectors = {i: base[i][1] for i, h in current.items() if i in base and base[i][0] == h}
+            changed = [i for i in current if i not in vectors]
+            if changed:
+                q = select(MovieEmbedding.movie_id, MovieEmbedding.vector).where(MovieEmbedding.movie_id.in_(changed))
+                vectors.update({i: np.frombuffer(v, dtype=np.float32) for i, v in db.execute(q)})
+            self._swap(vectors)
+            self.status.update(ready=True, indexed=len(vectors), total=len(vectors), message="Pronto")
 
     def _swap(self, vectors: dict[int, np.ndarray]):
         ids = np.fromiter(vectors.keys(), dtype=np.int64, count=len(vectors))

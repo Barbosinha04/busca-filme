@@ -1,0 +1,4 @@
+pacote/
+cache/
+.vercel/
+.env*

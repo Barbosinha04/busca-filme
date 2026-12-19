@@ -17,7 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "backend"))
-SKIP = {"node_modules", "__pycache__", ".venv", "dist", "media", "pacote", "data", ".git"}
+SKIP = {"node_modules", "__pycache__", ".venv", "dist", "media", "pacote", "cache", "data", ".git"}
 
 
 def pg_dump_path() -> str:
